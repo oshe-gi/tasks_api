@@ -126,6 +126,56 @@ Task behavior must be **deterministic** based on `seed`:
 
 ---
 
+## Task module
+
+The `task` package (`task/task.go`) models a single unit of work.
+
+### Types
+
+```go
+type Status string
+
+const (
+    StatusPending   Status = "pending"
+    StatusRunning   Status = "running"
+    StatusRetrying  Status = "retrying"
+    StatusCompleted Status = "completed"
+    StatusFailed    Status = "failed"
+)
+
+type Task struct {
+    ID     string
+    Seed   int64
+    Status Status
+    Result string
+    Error  string
+}
+```
+
+### Constructor
+
+`task.New(id, seed)` returns a `*Task` with `Status = pending`. The caller owns `ID` assignment and seed derivation (the run supplies a child seed per task so behavior is reproducible).
+
+### Execution — `Perform(ctx) (string, error)`
+
+`Perform` executes one attempt of the simulated workload. It is fully deterministic for a given `Seed`:
+
+1. A `*rand.Rand` is created from `Seed` (`rand.New(rand.NewSource(t.Seed))`).
+2. **Duration** — the task sleeps for `2 + rng.Intn(9)` seconds, i.e. a value in `[2s, 10s]`.
+3. **Failure flag** — `rng.Float64() < 0.2` decides up-front whether this attempt fails (~20%).
+4. While sleeping, `Perform` waits on either the timer or `ctx.Done()`; if the context is cancelled or times out, `ctx.Err()` is returned and the caller (the run scheduler) is responsible for treating it as a timeout and retrying.
+5. If the failure flag is set, `Perform` returns an error.
+6. Otherwise, `Perform` returns a deterministic result string `ok-<rng.Int()>`.
+
+Because every decision (duration, failure, result payload) is drawn from the seeded RNG in a fixed order, calling `Perform` with the same seed on the same machine yields the same outcome — this is what gives the run-level API its reproducibility guarantee.
+
+### What `Perform` does *not* do
+
+- It does **not** mutate `t.Status`, `t.Result`, or `t.Error`. That is the scheduler's job so it can coordinate `running` / `retrying` / `completed` / `failed` transitions across retries.
+- It does **not** implement the retry policy. The scheduler calls `Perform` up to twice (1 retry on failure or timeout) and enforces the per-attempt timeout via `context.WithTimeout`.
+
+---
+
 ## How to run the service
 
 ### Prerequisites

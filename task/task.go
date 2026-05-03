@@ -29,14 +29,26 @@ func New(id string, seed int64) *Task {
 	return &Task{ID: id, Seed: seed, Status: StatusPending}
 }
 
-// Run executes the simulated workload once. Behavior is fully determined by t.Seed.
+// Perform executes the simulated workload once. Behavior is fully determined by t.Seed.
 // It takes 2-10 seconds, may fail, and respects ctx cancellation/timeout.
-func (t *Task) Run(ctx context.Context) (string, error) {
+func (t *Task) Perform(ctx context.Context) (string, error) {
 	rng := rand.New(rand.NewSource(t.Seed))
 
 	duration := time.Duration(2+rng.Intn(9)) * time.Second // 2..10s
 	shouldFail := rng.Float64() < 0.2
 
+	// ctx is Go's standard cancellation signal. The scheduler wraps each
+	// attempt with context.WithTimeout, so ctx.Done() fires either when the
+	// timeout elapses or when the caller cancels the run.
+	//
+	// `select` waits for the first of several channel operations to become
+	// ready. Here we race the work (simulated by a timer) against cancellation:
+	//   - time.After(duration) — sends on a channel after `duration` elapses;
+	//     reaching this case means the task "finished" its simulated work.
+	//   - ctx.Done() — closed when the context is cancelled or times out;
+	//     reaching this case means we should abort and return ctx.Err()
+	//     (context.DeadlineExceeded or context.Canceled).
+	// Whichever channel is ready first wins; the other is abandoned.
 	select {
 	case <-time.After(duration):
 	case <-ctx.Done():
