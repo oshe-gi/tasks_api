@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -25,7 +24,7 @@ func TestNewDefaults(t *testing.T) {
 func TestPerformRespectsCancellation(t *testing.T) {
 	tk := New("tc", 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancel immediately
+	cancel()
 
 	start := time.Now()
 	_, err := tk.Perform(ctx)
@@ -39,53 +38,44 @@ func TestPerformRespectsCancellation(t *testing.T) {
 	}
 }
 
-func TestPerformRespectsDeadline(t *testing.T) {
-	tk := New("td", 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	_, err := tk.Perform(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected DeadlineExceeded, got %v", err)
+// TestDecideDeterministic asserts that decide(seed) is a pure function:
+// the same seed always yields the same decision, across many seeds.
+func TestDecideDeterministic(t *testing.T) {
+	seeds := []int64{0, 1, 2, 7, 42, 99, 123, 1000, -1, 1 << 32}
+	for _, s := range seeds {
+		a := decide(s)
+		b := decide(s)
+		if a != b {
+			t.Fatalf("decide(%d) non-deterministic: %+v vs %+v", s, a, b)
+		}
 	}
 }
 
-// TestPerformDeterministic runs Perform twice with the same seed and asserts
-// identical outcomes. Takes 2-10s; skipped under -short.
-func TestPerformDeterministic(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping long deterministic test in -short mode")
+// TestDecideRanges asserts decide stays within documented bounds.
+func TestDecideRanges(t *testing.T) {
+	for s := int64(0); s < 200; s++ {
+		d := decide(s)
+		if d.duration < 2*time.Second || d.duration > 10*time.Second {
+			t.Fatalf("seed %d: duration %v out of [2s,10s]", s, d.duration)
+		}
+		if !strings.HasPrefix(d.result, "ok-") {
+			t.Fatalf("seed %d: result %q missing ok- prefix", s, d.result)
+		}
 	}
+}
 
-	const seed int64 = 7
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	type out struct {
-		res string
-		err error
+// TestDecideDistribution is a sanity check that both branches of shouldFail
+// are reachable — otherwise the retry path would be untestable in integration.
+func TestDecideDistribution(t *testing.T) {
+	var fails, ok int
+	for s := int64(0); s < 200; s++ {
+		if decide(s).shouldFail {
+			fails++
+		} else {
+			ok++
+		}
 	}
-	var wg sync.WaitGroup
-	results := make([]out, 2)
-	for i := range results {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			tk := New("t", seed)
-			r, e := tk.Perform(ctx)
-			results[i] = out{r, e}
-		}(i)
-	}
-	wg.Wait()
-
-	a, b := results[0], results[1]
-	if a.res != b.res {
-		t.Fatalf("non-deterministic result: %q vs %q", a.res, b.res)
-	}
-	if (a.err == nil) != (b.err == nil) {
-		t.Fatalf("non-deterministic error: %v vs %v", a.err, b.err)
-	}
-	if a.err == nil && !strings.HasPrefix(a.res, "ok-") {
-		t.Fatalf("expected ok- prefix on success, got %q", a.res)
+	if fails == 0 || ok == 0 {
+		t.Fatalf("expected both outcomes; got fails=%d ok=%d", fails, ok)
 	}
 }

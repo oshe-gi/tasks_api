@@ -29,13 +29,31 @@ func New(id string, seed int64) *Task {
 	return &Task{ID: id, Seed: seed, Status: StatusPending}
 }
 
+// decision captures the fully-deterministic outcome of a task attempt,
+// derived purely from the seed. No sleeping, no I/O — easy to unit-test.
+type decision struct {
+	duration   time.Duration
+	shouldFail bool
+	result     string
+}
+
+// decide draws the task's simulated behavior from a seeded RNG. The draw order
+// is part of the contract: callers rely on identical seeds producing identical
+// decisions.
+func decide(seed int64) decision {
+	rng := rand.New(rand.NewSource(seed))
+	d := decision{
+		duration:   time.Duration(2+rng.Intn(9)) * time.Second, // 2..10s
+		shouldFail: rng.Float64() < 0.2,
+	}
+	d.result = fmt.Sprintf("ok-%d", rng.Int())
+	return d
+}
+
 // Perform executes the simulated workload once. Behavior is fully determined by t.Seed.
 // It takes 2-10 seconds, may fail, and respects ctx cancellation/timeout.
 func (t *Task) Perform(ctx context.Context) (string, error) {
-	rng := rand.New(rand.NewSource(t.Seed))
-
-	duration := time.Duration(2+rng.Intn(9)) * time.Second // 2..10s
-	shouldFail := rng.Float64() < 0.2
+	d := decide(t.Seed)
 
 	// ctx is Go's standard cancellation signal. The scheduler wraps each
 	// attempt with context.WithTimeout, so ctx.Done() fires either when the
@@ -50,13 +68,13 @@ func (t *Task) Perform(ctx context.Context) (string, error) {
 	//     (context.DeadlineExceeded or context.Canceled).
 	// Whichever channel is ready first wins; the other is abandoned.
 	select {
-	case <-time.After(duration):
+	case <-time.After(d.duration):
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
 
-	if shouldFail {
+	if d.shouldFail {
 		return "", fmt.Errorf("task %s failed", t.ID)
 	}
-	return fmt.Sprintf("ok-%d", rng.Int()), nil
+	return d.result, nil
 }
