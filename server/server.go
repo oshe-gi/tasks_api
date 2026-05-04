@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"tasks_api/run"
+	"tasks_api/scheduler"
 	"tasks_api/store"
 	"tasks_api/task"
 )
@@ -18,9 +20,7 @@ type createRunRequest struct {
 	MaxConcurrency int    `json:"max_concurrency"`
 }
 
-func New() *gin.Engine {
-	s := store.New()
-
+func New(s *store.Store, sched *scheduler.Scheduler) *gin.Engine {
 	r := gin.Default()
 
 	r.GET("/ping", func(c *gin.Context) {
@@ -47,6 +47,7 @@ func New() *gin.Engine {
 			rn.TaskIDs = append(rn.TaskIDs, tid)
 		}
 		s.CreateRun(rn, tasks)
+		sched.Start(context.Background(), id)
 
 		c.JSON(http.StatusAccepted, gin.H{
 			"run_id": id,

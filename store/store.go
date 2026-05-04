@@ -48,6 +48,13 @@ func (s *Store) GetRun(id string) *run.Run {
 	return s.runs[id]
 }
 
+// GetTask returns the task with the given id, or nil if not found.
+func (s *Store) GetTask(id string) *task.Task {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tasks[id]
+}
+
 // UpdateTaskStatus sets a task's status.
 func (s *Store) UpdateTaskStatus(id string, status task.Status) {
 	s.mu.Lock()

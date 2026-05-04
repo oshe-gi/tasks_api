@@ -1,8 +1,14 @@
 package main
 
-import "tasks_api/server"
+import (
+	"tasks_api/scheduler"
+	"tasks_api/server"
+	"tasks_api/store"
+)
 
 func main() {
-	r := server.New()
+	s := store.New()
+	sched := scheduler.New(s)
+	r := server.New(s, sched)
 	r.Run(":8080")
 }

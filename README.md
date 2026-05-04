@@ -26,6 +26,14 @@ curl http://localhost:8080/ping
 go test ./...
 ```
 
+Some tests in `task/` and `scheduler/` exercise the real 2–10 second simulated workload and take ~30–60s total. They are gated by `-short` — skip them for a fast inner loop:
+
+```sh
+go test ./... -short
+```
+
+Use the full run before committing to cover the success and fail-then-retry-then-fail paths end-to-end.
+
 ## Docker
 
 ```sh
@@ -123,6 +131,12 @@ Task behavior must be **deterministic** based on `seed`:
 - `retrying`
 - `completed`
 - `failed`
+
+---
+
+## Implementation
+
+The service is organized into four small packages — `task`, `run`, `store`, `server` — plus `scheduler` for background execution. Each package has a single responsibility and depends only on packages below it.
 
 ---
 
@@ -244,6 +258,18 @@ The store's mutex is the cross-goroutine sync point. The scheduler (not yet impl
 - `GET /runs/:id/tasks` — returns the run's tasks in order, or `404` if the run is missing.
 
 Background execution is **not yet implemented** — `POST /runs` currently only stores the run + tasks and returns `queued`. The scheduler, worker pool, retry logic, and run-level state transitions come next.
+
+---
+
+## Scheduler module
+
+The `scheduler` package (`scheduler/scheduler.go`) executes a run's tasks in the background. It is the only writer of task/run status after `POST /runs` returns.
+
+- **Per-attempt timeout** — each call to `task.Perform` runs under `context.WithTimeout(ctx, attemptTimeout)`. Default `8s`; shorter than the 10s maximum simulated duration so some tasks naturally time out and exercise the retry path.
+- **Retries** — `MaxRetries = 1`. The initial attempt plus up to one retry on failure *or* per-attempt timeout. Status transitions: `pending → running → (retrying → running)? → completed | failed`.
+- **Parent context** — today no caller cancels the parent `ctx`; handlers pass `context.Background()`. The `ctx.Err()` check is scaffolding for future features (graceful shutdown, `DELETE /runs/:id`, run-level deadlines).
+- **Result handling** — `runTaskWithRetry` returns only `bool` (succeeded / failed). The task result string is persisted into the store via `SetTaskResult(id, result)` inside the function and surfaced to clients through `GET /runs/:id/tasks`. Returning the result from the function would be duplicate plumbing with no consumer.
+- **Decoupled from the store** — It declares its own tiny `Store` interface (six methods it actually uses) and `*store.Store` satisfies it structurally. This keeps the scheduler testable with a fake and allows the persistence backend to change without touching scheduler code.
 
 ---
 

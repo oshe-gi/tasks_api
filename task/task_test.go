@@ -38,38 +38,38 @@ func TestPerformRespectsCancellation(t *testing.T) {
 	}
 }
 
-// TestDecideDeterministic asserts that decide(seed) is a pure function:
+// TestDecideDeterministic asserts that Decide(seed) is a pure function:
 // the same seed always yields the same decision, across many seeds.
 func TestDecideDeterministic(t *testing.T) {
 	seeds := []int64{0, 1, 2, 7, 42, 99, 123, 1000, -1, 1 << 32}
 	for _, s := range seeds {
-		a := decide(s)
-		b := decide(s)
+		a := Decide(s)
+		b := Decide(s)
 		if a != b {
-			t.Fatalf("decide(%d) non-deterministic: %+v vs %+v", s, a, b)
+			t.Fatalf("Decide(%d) non-deterministic: %+v vs %+v", s, a, b)
 		}
 	}
 }
 
-// TestDecideRanges asserts decide stays within documented bounds.
+// TestDecideRanges asserts Decide stays within documented bounds.
 func TestDecideRanges(t *testing.T) {
 	for s := int64(0); s < 200; s++ {
-		d := decide(s)
-		if d.duration < 2*time.Second || d.duration > 10*time.Second {
-			t.Fatalf("seed %d: duration %v out of [2s,10s]", s, d.duration)
+		d := Decide(s)
+		if d.Duration < 2*time.Second || d.Duration > 10*time.Second {
+			t.Fatalf("seed %d: duration %v out of [2s,10s]", s, d.Duration)
 		}
-		if !strings.HasPrefix(d.result, "ok-") {
-			t.Fatalf("seed %d: result %q missing ok- prefix", s, d.result)
+		if !strings.HasPrefix(d.Result, "ok-") {
+			t.Fatalf("seed %d: result %q missing ok- prefix", s, d.Result)
 		}
 	}
 }
 
-// TestDecideDistribution is a sanity check that both branches of shouldFail
+// TestDecideDistribution is a sanity check that both branches of ShouldFail
 // are reachable — otherwise the retry path would be untestable in integration.
 func TestDecideDistribution(t *testing.T) {
 	var fails, ok int
 	for s := int64(0); s < 200; s++ {
-		if decide(s).shouldFail {
+		if Decide(s).ShouldFail {
 			fails++
 		} else {
 			ok++
