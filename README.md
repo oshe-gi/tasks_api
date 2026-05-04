@@ -307,3 +307,86 @@ curl http://localhost:8080/runs/<run_id>/tasks
 docker build -t tasks_api .
 docker run --rm -p 8080:8080 tasks_api
 ```
+
+---
+
+## Manual smoke test
+
+With the container (or `go run .`) listening on `:8080`, the following session exercises every endpoint end-to-end. Responses below are verbatim from a real run (`seed=7`).
+
+```sh
+curl -s http://localhost:8080/ping
+# PONG
+
+#### Failure  
+curl -s -X POST http://localhost:8080/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"scenario":"demo","count":3,"seed":7,"max_concurrency":2}'
+```
+
+```json
+{
+  "run_id": "1",
+  "status": "queued"
+}
+```
+
+Immediately after `POST` the run is already `running`:
+
+```sh
+curl -s http://localhost:8080/runs/1
+```
+
+```json
+{
+  "id": "1",
+  "scenario": "demo",
+  "seed": 7,
+  "count": 3,
+  "max_concurrency": 2,
+  "status": "running",
+  "task_ids": ["1-0", "1-1", "1-2"]
+}
+```
+
+Wait 2–10 seconds and poll again — task `1-2` uses seed `9`, for which `Decide(9).ShouldFail == true`, so both attempts fail and the run aggregates to `failed`:
+
+```sh
+curl -s http://localhost:8080/runs/1
+```
+
+```json
+{
+  "id": "1",
+  "scenario": "demo",
+  "seed": 7,
+  "count": 3,
+  "max_concurrency": 2,
+  "status": "failed",
+  "task_ids": ["1-0", "1-1", "1-2"]
+}
+```
+
+```sh
+curl -s http://localhost:8080/runs/1/tasks
+```
+
+```json
+[
+  { "id": "1-0", "seed": 7, "status": "completed", "result": "ok-2226407336114473942" },
+  { "id": "1-1", "seed": 8, "status": "completed", "result": "ok-8101624167504651791" },
+  { "id": "1-2", "seed": 9, "status": "failed",    "error":  "task 1-2 failed" }
+]
+```
+
+Because `Decide(seed)` is pure, repeating the request with the same `seed` produces the same results verbatim — the same tasks fail, the same `ok-<n>` values are returned.
+
+#### Success
+```sh
+curl -s -X POST http://localhost:8080/runs -H 'Content-Type: application/json' -d '{"scenario":"demo","count":2,"seed":7,"max_concurrency":2}'
+```
+
+```sh
+curl -s http://localhost:8080/runs/2
+{"id":"3","scenario":"demo","seed":7,"count":2,"max_concurrency":2,"status":"completed","task_ids":["3-0","3-1"]}%
+```
