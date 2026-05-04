@@ -176,6 +176,77 @@ Because every decision (duration, failure, result payload) is drawn from the see
 
 ---
 
+## Run module
+
+The `run` package (`run/run.go`) models the aggregate: scenario parameters, status, and the ordered list of task IDs that belong to the run.
+
+```go
+type Status string
+const (
+    StatusQueued    Status = "queued"
+    StatusRunning   Status = "running"
+    StatusCompleted Status = "completed"
+    StatusFailed    Status = "failed"
+)
+
+type Run struct {
+    ID             string
+    Scenario       string
+    Seed           int64
+    Count          int
+    MaxConcurrency int
+    Status         Status
+    TaskIDs        []string
+}
+```
+
+`run.New(id, scenario, seed, count, maxConcurrency)` returns a `*Run` with `Status = queued` and an empty `TaskIDs` slice (the caller fills it when creating the tasks).
+
+`Run` does not own task objects directly — it holds references (`TaskIDs`) to keep the aggregate serialization-friendly and leave cross-aggregate lookups to the store.
+
+---
+
+## Store module
+
+The `store` package (`store/store.go`) is the single source of truth for persisted state. The in-memory implementation uses two maps guarded by a `sync.RWMutex` and can be replaced later by a DB without touching `server/` or the domain modules.
+
+### Types
+
+```go
+type Store struct {
+    mu      sync.RWMutex
+    runs    map[string]*run.Run
+    tasks   map[string]*task.Task
+    lastRun uint64
+}
+```
+
+### Accessors
+
+- `New() *Store` — fresh store with empty maps.
+- `NextRunID() string` — monotonic counter, returned as a string. Used by the handler to allocate numeric ids (`"1"`, `"2"`, …). Task ids follow the pattern `"<runID>-<index>"`.
+- `CreateRun(r *run.Run, tasks []*task.Task)` — persists the run and all its tasks atomically under the write lock.
+- `GetRun(id string) *run.Run` — returns the run or `nil` if missing (read lock).
+- `TasksByRun(runID string) []*task.Task` — returns the run's tasks in the order of `run.TaskIDs`, or `nil` if the run doesn't exist.
+
+### Concurrency model
+
+The store's mutex is the cross-goroutine sync point. The scheduler (not yet implemented) will follow a single-writer rule per task: once a task is dispatched, only its worker goroutine mutates it, and the store publishes the final state snapshot. API reads happen under `RLock` and always see a consistent view.
+
+---
+
+## HTTP layer
+
+`server/server.go` exposes the three endpoints and delegates persistence to `store`. Handlers are thin:
+
+- `POST /runs` — binds the JSON body (`scenario`, `count`, `seed`, `max_concurrency`), allocates an id via `store.NextRunID()`, creates the `*run.Run` and `Count` `*task.Task`s with child seeds (`runSeed + index`), persists via `store.CreateRun`, and returns `{run_id, status: "queued"}`. Status code is `202 Accepted` — the run is enqueued, not yet executed.
+- `GET /runs/:id` — returns the run, or `404` if missing.
+- `GET /runs/:id/tasks` — returns the run's tasks in order, or `404` if the run is missing.
+
+Background execution is **not yet implemented** — `POST /runs` currently only stores the run + tasks and returns `queued`. The scheduler, worker pool, retry logic, and run-level state transitions come next.
+
+---
+
 ## How to run the service
 
 ### Prerequisites
