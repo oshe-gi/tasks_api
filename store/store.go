@@ -48,6 +48,45 @@ func (s *Store) GetRun(id string) *run.Run {
 	return s.runs[id]
 }
 
+// UpdateTaskStatus sets a task's status.
+func (s *Store) UpdateTaskStatus(id string, status task.Status) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.tasks[id]; ok {
+		t.Status = status
+	}
+}
+
+// SetTaskResult marks a task completed with the given result.
+func (s *Store) SetTaskResult(id, result string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.tasks[id]; ok {
+		t.Status = task.StatusCompleted
+		t.Result = result
+		t.Error = ""
+	}
+}
+
+// SetTaskFailed marks a task failed with the given error message.
+func (s *Store) SetTaskFailed(id, errMsg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.tasks[id]; ok {
+		t.Status = task.StatusFailed
+		t.Error = errMsg
+	}
+}
+
+// UpdateRunStatus sets a run's status.
+func (s *Store) UpdateRunStatus(id string, status run.Status) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.runs[id]; ok {
+		r.Status = status
+	}
+}
+
 // TasksByRun returns the tasks belonging to a run in the order their IDs
 // appear in run.TaskIDs. Returns nil if the run does not exist.
 func (s *Store) TasksByRun(runID string) []*task.Task {
